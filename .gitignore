@@ -1,0 +1,11 @@
+/diagnostics/
+/plugin/dist/
+/plugin/build_pyi/
+/plugin/release/
+__pycache__/
+*.exe
+*.dll
+*.zip
+*.etl
+*.pcap*
+*.log
