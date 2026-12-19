@@ -1,6 +1,6 @@
 # Build the standalone GitHub release zip: avrt.dll + EarthVR-PanoBridge.exe + installers + docs.
 param(
-    [string]$Version = 'v1.0.0'
+    [string]$Version = 'v1.0.1'
 )
 $ErrorActionPreference = 'Stop'
 $pluginDir = Split-Path -Parent $MyInvocation.MyCommand.Path

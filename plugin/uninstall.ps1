@@ -40,7 +40,7 @@ if ($EarthDir) {
 
 if ($RemoveState) {
     $stateDir = Join-Path $env:LOCALAPPDATA 'GoogleEarthVRRestoration'
-    foreach ($name in @('bridge.cfg', 'bridge_launch.cfg', 'hook.log', 'EarthVR-PanoBridge.exe')) {
+    foreach ($name in @('bridge.cfg', 'bridge_launch.cfg', 'hook.log', 'bridge.log', 'bridge.prev.log', 'EarthVR-PanoBridge.exe')) {
         $f = Join-Path $stateDir $name
         if (Test-Path $f) {
             Remove-Item -Path $f -Force

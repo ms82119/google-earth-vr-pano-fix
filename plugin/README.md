@@ -3,7 +3,7 @@
 Restores user-submitted (contributed, type-10) Street View panoramas in **Google Earth VR** (Steam build `2483525`) using Google's documented **Map Tiles API**.
 
 ## Quick Install (GitHub Release — No Python or Tools Needed)
-1. Download and extract **`EarthVR-PanoFix-v1.0.0.zip`** from Releases.
+1. Download and extract **`EarthVR-PanoFix-v1.0.1.zip`** from Releases.
 2. Close Google Earth VR if running, then double-click **`Install.bat`**.
    - Auto-detects your Steam `EarthVR` folder (including secondary Steam libraries).
    - Places the reversible `avrt.dll` proxy next to `Earth.exe` (**never modifies `Earth.exe`**).
@@ -37,7 +37,14 @@ This removes `avrt.dll` and all local bridge files. To also delete your saved AP
 # Requires Zig (winget install --id zig.zig --exact --scope user) and Python 3.12 + Pillow + PyInstaller
 powershell -ExecutionPolicy Bypass -File plugin\release.ps1
 ```
-Output: `plugin\release\EarthVR-PanoFix-v1.0.0.zip` with `SHA256SUMS.txt`.
+Output: `plugin\release\EarthVR-PanoFix-v1.0.1.zip` with `SHA256SUMS.txt`.
+
+## Troubleshooting & Logs
+Click **Open Logs** in the **Earth VR Panorama Bridge** window (or open `%LOCALAPPDATA%\GoogleEarthVRRestoration`) to find:
+- **`hook.log`** — hook install, `Earth.exe` SHA-256 check, auto-start, and bridge connection status.
+- **`bridge.log`** — startup/shutdown summary, resolved panorama IDs, HTTP error codes (`403`/`404`/`429`), and any unexpected errors (auto-rotated at 256 KB; API keys, session tokens, and raw URLs are scrubbed/never logged).
+
+Both logs are safe to attach when opening a GitHub Issue.
 
 ## Notes
 - Only supports Steam Earth VR build `2483525` (`Earth.exe` SHA-256 `B07109D7A394BA011BD7AA5D27BF05F41B9954346E11AC8DE2073FBD326A1DA7`). Unknown builds safely abort hooking.

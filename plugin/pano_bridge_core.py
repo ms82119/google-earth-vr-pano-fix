@@ -265,7 +265,8 @@ class MultiPanoManager:
             }
 
 
-def serve_multi_bridge(manager):
+def serve_multi_bridge(manager, log_fn=None):
+    log = log_fn or (lambda *_: None)
     nonce = secrets.token_hex(4)
     prefix = f"/earthvr-local/{nonce}/"
     pid_pat = r"(?P<id>[A-Za-z0-9_-]{16,127})"
@@ -302,9 +303,12 @@ def serve_multi_bridge(manager):
                     except AdapterError as err:
                         with lock:
                             stats["errors"] += 1
+                            e = stats["errors"]
                         code = 404 if (err.status == 404 or "HTTP 404" in str(err)) else (
                             err.status if err.status in (400, 429) else 502
                         )
+                        if e <= 25:
+                            log(f"PREVIEW_ERROR id={pano_id[:12]}.. http={code} status={err.status}")
                         self._empty(code)
                         return
                     with lock:
@@ -322,9 +326,12 @@ def serve_multi_bridge(manager):
                     except AdapterError as err:
                         with lock:
                             stats["errors"] += 1
+                            e = stats["errors"]
                         code = 404 if (err.status == 404 or "HTTP 404" in str(err)) else (
                             err.status if err.status in (400, 429) else 502
                         )
+                        if e <= 25:
+                            log(f"TILE_ERROR id={pano_id[:12]}.. z={z} x={x} y={y} http={code} status={err.status}")
                         self._empty(code)
                         return
                     key = (pano_id, z, x, y)
@@ -336,6 +343,10 @@ def serve_multi_bridge(manager):
 
             with lock:
                 stats["unmatched"] += 1
+                u = stats["unmatched"]
+            if u <= 20:
+                kind = "tile-prefix" if self.path.startswith(prefix) else "preview-other"
+                log(f"UNMATCHED kind={kind} len={len(self.path)}")
             self._empty(404)
 
         def _empty(self, code):

@@ -9,6 +9,7 @@ Works with plugin/version.dll (no WinDbg/CDB required, no timeout).
 import argparse
 import ctypes
 from ctypes import wintypes
+from datetime import datetime, timezone
 import getpass
 import os
 from pathlib import Path
@@ -17,6 +18,7 @@ import re
 import sys
 import threading
 import time
+import traceback
 import webbrowser
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -30,11 +32,51 @@ if not getattr(sys, "frozen", False):
 
 from pano_bridge_core import MultiPanoManager, SharedSession, serve_multi_bridge
 
+APP_VERSION = "1.0.1"
 CRED_TARGET = "GoogleEarthVRRestoration/MapTilesApiKey"
 MUTEX_NAME = "Local\\EarthVRPanoFixBridge"
 STATE_DIR = Path(os.environ.get("LOCALAPPDATA", ".")) / "GoogleEarthVRRestoration"
 CFG_PATH = STATE_DIR / "bridge.cfg"
+LOG_PATH = STATE_DIR / "bridge.log"
+LOG_PREV_PATH = STATE_DIR / "bridge.prev.log"
+LOG_MAX_BYTES = 256 * 1024
 KEY_RE = re.compile(r"[A-Za-z0-9_-]{20,100}")
+_SECRET_SCRUB_RE = re.compile(r"(AIza[0-9A-Za-z_-]{10,}|(key|session|token)=[^\s&\"']+)", re.IGNORECASE)
+_log_lock = threading.Lock()
+
+
+def sanitize_log_text(msg):
+    """Strip anything resembling an API key, session token, or query secret."""
+    text = str(msg).replace("\r", " ").replace("\n", " | ")
+    return _SECRET_SCRUB_RE.sub("[REDACTED]", text)[:400]
+
+
+def bridge_log(msg):
+    """Append a bounded, secret-free diagnostic line to bridge.log."""
+    line = f"{datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')} {sanitize_log_text(msg)}\n"
+    try:
+        with _log_lock:
+            STATE_DIR.mkdir(parents=True, exist_ok=True)
+            if LOG_PATH.exists() and LOG_PATH.stat().st_size >= LOG_MAX_BYTES:
+                if LOG_PREV_PATH.exists():
+                    LOG_PREV_PATH.unlink()
+                LOG_PATH.replace(LOG_PREV_PATH)
+            with LOG_PATH.open("a", encoding="utf-8") as fp:
+                fp.write(line)
+    except OSError:
+        pass
+
+
+def install_crash_hooks():
+    def _excepthook(exc_type, exc_val, exc_tb):
+        tail = "".join(traceback.format_tb(exc_tb)[-3:])
+        bridge_log(f"UNHANDLED {exc_type.__name__}: {exc_val} | {tail}")
+
+    def _thread_excepthook(args):
+        _excepthook(args.exc_type, args.exc_value, args.exc_traceback)
+
+    sys.excepthook = _excepthook
+    threading.excepthook = _thread_excepthook
 
 CRED_TYPE_GENERIC = 1
 CRED_PERSIST_LOCAL_MACHINE = 2
@@ -148,6 +190,7 @@ class BridgeRuntime:
 
     def _on_resolved(self, cache):
         m = cache.manifest
+        bridge_log(f"PANO_RESOLVED {m['panoramaId']} {m['imageWidth']}x{m['imageHeight']} topZoom={cache.top}")
         self.on_event("pano", {
             "id": m["panoramaId"],
             "w": m["imageWidth"],
@@ -163,14 +206,16 @@ class BridgeRuntime:
             if self.mutex:
                 _kernel.CloseHandle(self.mutex)
                 self.mutex = None
+            bridge_log("START_ABORT already_running")
             raise RuntimeError("Another Earth VR panorama bridge instance is already running.")
-        self.server, self.thread, base, local_prefix, self.stats = serve_multi_bridge(self.manager)
+        self.server, self.thread, base, local_prefix, self.stats = serve_multi_bridge(self.manager, log_fn=bridge_log)
         self.port = self.server.server_port
         nonce = local_prefix.rstrip("/").rsplit("/", 1)[-1]
         STATE_DIR.mkdir(parents=True, exist_ok=True)
         tmp = CFG_PATH.with_suffix(".tmp")
         tmp.write_text(f"port={self.port} nonce={nonce}\n", encoding="ascii")
         tmp.replace(CFG_PATH)
+        bridge_log(f"BRIDGE_READY v={APP_VERSION} port={self.port}")
         self.on_event("started", {"port": self.port})
 
     def stop(self):
@@ -188,7 +233,13 @@ class BridgeRuntime:
         if self.mutex is not None:
             _kernel.CloseHandle(self.mutex)
             self.mutex = None
-        self.on_event("stopped", self.manager.totals())
+        totals = self.manager.totals()
+        bridge_log(
+            f"BRIDGE_STOPPED panos={totals['panos_resolved']} unavail={totals['panos_unavailable']} "
+            f"api_fetches={totals['api_fetches']} cache_hits={totals['cache_hits']} "
+            f"sessions={totals['sessions']} budget_left={totals['budget_left']}"
+        )
+        self.on_event("stopped", totals)
 
 
 def prompt_key_cli():
@@ -296,6 +347,7 @@ def run_gui(args):
             rt.start()
             state["runtime"] = rt
         except Exception as exc:
+            bridge_log(f"START_ERROR {type(exc).__name__}: {exc}")
             status_var.set("Error starting bridge")
             messagebox.showerror("Bridge Error", str(exc), parent=root)
 
@@ -316,8 +368,13 @@ def run_gui(args):
         status_var.set("Saved API key removed")
         messagebox.showinfo("Removed", "API key removed from Windows Credential Manager.", parent=root)
 
+    def open_logs():
+        STATE_DIR.mkdir(parents=True, exist_ok=True)
+        os.startfile(str(STATE_DIR))
+
     ttk.Button(btns, text="Change API Key", command=change_key).pack(side="left", padx=(0, 6))
-    ttk.Button(btns, text="Forget Key", command=forget_key).pack(side="left")
+    ttk.Button(btns, text="Forget Key", command=forget_key).pack(side="left", padx=(0, 6))
+    ttk.Button(btns, text="Open Logs", command=open_logs).pack(side="left")
     ttk.Button(btns, text="Stop & Close", command=lambda: (stop_bridge(), root.destroy())).pack(side="right")
 
     def poll():
@@ -384,6 +441,12 @@ def main():
         delete_saved_key()
         print("Removed saved API key from Windows Credential Manager.")
         return
+
+    install_crash_hooks()
+    bridge_log(
+        f"BRIDGE_LAUNCH v={APP_VERSION} mode={'console' if args.console else 'gui'} "
+        f"max_tiles={args.max_tiles} auto_exit={args.auto_exit} parent_pid={args.parent_pid}"
+    )
 
     if args.console:
         run_console(args)
